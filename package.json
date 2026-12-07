@@ -4,13 +4,19 @@
   "private": true,
   "type": "module",
   "main": "lib/index.js",
+  "files": [
+    "cordis.patch.yml",
+    "frontend/",
+    "lib/"
+  ],
   "exports": {
     ".": "./lib/index.js",
     "./client": "./lib/client.js",
     "./package.json": "./package.json"
   },
   "scripts": {
-    "build": "npm --prefix app run build -- --outDir ../frontend",
+    "build": "npm --prefix app run build -- --outDir ../frontend --emptyOutDir",
+    "prepare": "pnpm --dir app install --frozen-lockfile --prod=false && npm run build",
     "test": "node --test"
   },
   "dependencies": { "imapflow": "2.12.2" },

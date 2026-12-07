@@ -2,14 +2,16 @@
 
 日笺是 DeepSeek Harness（DSH）的写作插件，支持每日随笔、AI 出题和同砚共写。根目录包含插件后端和 DSH 侧栏入口，`app/` 包含 React 前端。
 
-## 构建与加载
+## 从 GitHub 安装
 
-在仓库根目录运行，需安装 Node.js 和 pnpm。
+在 DSH 的「插件 → 添加插件」中填入 `git+https://github.com/wxxdao/rijian.git`。仓库处于私有状态时，DSH 使用的 Git 需要有读取权限。安装环境需提供 Node.js、npm 和 pnpm，安装时会按锁文件下载依赖并构建前端。若 DSH 提示允许构建，按提示将对应的包键加入当前 profile 的 `pnpm-workspace.yaml` 中的 `allowBuilds`，然后重试。
+
+## 从本地源码加载
+
+在仓库根目录运行，需安装 Node.js、npm 和 pnpm。`npm ci` 会自动执行 `prepare`，安装前端依赖并构建页面。
 
 ```sh
 npm ci
-pnpm --dir app install --frozen-lockfile
-npm run build
 ```
 
 前端构建产物位于 `frontend/`，后端默认从这个目录提供页面。将 [profile.patch.example.yml](profile.patch.example.yml) 的插件项合入 DSH 桌面 profile 的 `cordis.patch.yml`，其中的路径改为本机仓库内 `lib/index.js` 的绝对路径。完全退出并重新启动 DSH 后，侧栏会出现「日笺」。使用 DSH Web 时，也可把配置示例另存为 `local.patch.yml`，填好路径后运行：
