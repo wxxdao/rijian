@@ -1,0 +1,82 @@
+# 日笺
+
+日笺是 DeepSeek Harness（DSH）的写作插件，支持每日随笔、AI 出题和同砚共写。根目录包含插件后端和 DSH 侧栏入口，`app/` 包含 React 前端。
+
+## 构建与加载
+
+在仓库根目录运行，需安装 Node.js 和 pnpm。
+
+```sh
+npm ci
+pnpm --dir app install --frozen-lockfile
+npm run build
+```
+
+前端构建产物位于 `frontend/`，后端默认从这个目录提供页面。将 [profile.patch.example.yml](profile.patch.example.yml) 的插件项合入 DSH 桌面 profile 的 `cordis.patch.yml`，其中的路径改为本机仓库内 `lib/index.js` 的绝对路径。完全退出并重新启动 DSH 后，侧栏会出现「日笺」。使用 DSH Web 时，也可把配置示例另存为 `local.patch.yml`，填好路径后运行：
+
+```sh
+dsh web --patch ./local.patch.yml --host 127.0.0.1 --no-open
+```
+
+如需使用其他前端构建目录，可以设置 `frontendDir` 或 `DAILY_BOOK_FRONTEND_DIR`。默认稿件存放在 `$DSH_HOME/data/daily-book/state.json`。未设置 `DSH_HOME` 时使用 `~/.dsh`。配置 `dataDir` 可隔离测试数据。
+
+在提供对话工作区服务的 DSH 中，插件为 `$DSH_HOME/workspaces/daily-book` 注册「日笺」对话文件夹，重复加载时复用同一个工作区。可以通过 `workspaceDir` 指定其他目录。内部插件标识继续使用 `daily-book`，以使用已有配置和稿件。
+
+## 接口和数据
+
+- `/plugins/daily-book` 下实现前端契约中的六个路由。DSH 的浏览器登录态用于认证，仅宿主所有者可读取和写入稿件。
+- 首次打开是空书。前端浏览器模拟模式的数据与宿主文件各自存放，迁移需要单独处理。
+- 后端串行写入，临时文件同步后原子替换。原数据无法解析时，接口返回错误并保留文件。保存成功后前端才会收到 200。
+- `GET /state` 与 `PUT /state` 返回 ETag。前端后续可发送 `If-Match`，把并发改写变成可识别的 412 冲突。现有适配器仍可直接提交完整 DB，同一份手稿应在一个窗口编辑。定时任务新增的题会在旧前端快照保存时保留，手动题优先。
+- AI 使用 DSH 的默认模型或可用模型。AI 同题只收到题目和搭档设定。只有主动选择「读我的稿再回应」才会提交当天正文。
+
+## 内置邮件
+
+在真人共写本中点击「寄给」并核对正文。邮件正文只包含作者写下的内容。可展开「收件信息」查看或修改地址和主题。SMTP 确认接收后，界面显示回执并定稿寄出的正文。
+
+双方在「案头 → 共写邮箱」保存收发设置。发起人在「同砚」填写收件邮箱和共写主题，保存后寄出邀请。收件人在「同砚」打开邀请，填写自己的笔名和印章字，再寄回确认。确认寄出后收件端建立共写本，发起端收取匹配的确认后建立同一共写本。发起人的笔名来自案头设置。双方都可以在「同砚」点「收取邀请」。真人共写卷内有「立即收取回信」，开启自动收录后，同一位置会显示距下次收取的倒计时。
+
+通过邀请建立的共写本按共用编号匹配来稿。此前手动建立的共写本继续按对方邮箱匹配，同一地址的多个旧共写本可以用相同的名称来区分。DSH 运行时，每分钟通过 IMAP 查找收件箱最近 30 天的邮件，在本机识别日笺标记，新来信按原共写日期收录。「立即收取共写来信」可以手动触发。邀请邮件也携带正文凭据，邮件服务改写邮件头时可以从正文读取。发送方可从原邀请点击「重新发送」，重发仍使用同一邀请编号。来信到本地后按纯文本展示，邮箱中的邮件和已读状态保持原样。直接用普通邮箱回复的信仍可手动收录。重新部署源码时先执行 `npm ci --omit=dev`。
+
+在日笺打开「案头 → 共写邮箱」。QQ、网易和 Gmail 的服务器、端口和加密方式由日笺填好。选择「其他邮箱」可手动配置 SMTP 和 IMAP，支持 TLS 或 STARTTLS。发件和收件可复用同一个授权码，也可各自填写登录账号和授权码。邮箱服务商需允许相应协议和应用密码登录。「测试收发连接」只登录检查 SMTP 和只读打开 IMAP 收件箱。「寄一封测试邮件给自己」用于验证实际投递。
+
+Outlook 使用微软设备登录。发布者可在 DSH 插件配置中填写 `outlookClientId`，或启动前设置 `DAILY_BOOK_MICROSOFT_CLIENT_ID`，这样用户只需填写 Outlook 邮箱并授权。若未配置，可在界面手动填自己的客户端 ID。Microsoft Entra 应用注册需允许对应的微软账号类型及公用客户端流，授权范围包括 Outlook 的委托权限 `IMAP.AccessAsUser.All`、`SMTP.Send` 和 `offline_access`。邮箱本身也需允许 IMAP。操作步骤参见[微软的邮件 OAuth 说明](https://learn.microsoft.com/en-us/exchange/client-developer/legacy-protocols/how-to-authenticate-an-imap-pop-smtp-application-by-using-oauth)。
+
+界面将设置写入本机数据目录下权限为 `600` 的 `smtp.json`。`security` 支持 `tls` 和 `starttls`。下例为自定义邮箱使用同一个授权码收发的配置。
+
+```json
+{
+  "host": "smtp.example.test",
+  "port": 465,
+  "security": "tls",
+  "from": "writer@example.test",
+  "username": "writer@example.test",
+  "password": "本机填写 SMTP 授权码",
+  "inboxEnabled": true,
+  "imap": {
+    "host": "imap.example.test",
+    "port": 993,
+    "security": "tls",
+    "username": "writer@example.test",
+    "reuseSmtpPassword": true
+  }
+}
+```
+
+配置文件随发信读取。授权码只供本机后端使用。接收、失败和未确认回执分别由 `POST /mail/send` 返回，`GET /mail/status` 仅返回本机配置就绪状态。
+
+## 定时出题和提示
+
+本机版本的 DSH 内置 `schedule` 负责把提醒派给指定会话。日笺用插件生命周期内的定时器跑月题和日题，生成结果直接写入书稿，同月或同日已有题时保留原题。月度设为 29 至 31 日而当月较短时，使用当月最后一天。到点时 DSH 未启动，下一次打开会补当前月份和当天。
+
+DSH 页面通过 `GET /schedule/today` 获取当天已生成的题签并显示提醒。如果系统已经允许通知，也会尝试桌面通知。DSH 完全退出后，进程无法生成或通知。已打开的旧编辑页会在下次重新加载 DB 时读到后台预题。
+
+## 验证
+
+```sh
+npm test
+```
+
+设置 `DSH_CORDIS_MODULE` 后，测试额外验证真实 Cordis 的加载和卸载。默认测试使用临时数据和模拟模型。
+
+设置 `DAILY_BOOK_SMTP_TEST=1` 后，测试会启动临时回环 SMTP 收件箱验证完整正文和拒收处理。它使用示例地址。

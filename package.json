@@ -1,0 +1,21 @@
+{
+  "name": "daily-book",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "build": "npm --prefix app run build -- --outDir ../frontend",
+    "test": "node --test"
+  },
+  "dependencies": { "imapflow": "2.12.2" },
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": { "platform": "web", "inject": ["@deepseek-ai/dsh-client-ui-slots"] }
+  }
+}

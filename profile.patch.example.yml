@@ -1,0 +1,7 @@
+# Set the extracted directory and merge into your DSH profile patch.
+- insert:
+    - id: daily-book
+      name: "/absolute/path/to/daily-book/lib/index.js"
+      config:
+        timeZone: Asia/Shanghai
+        # outlookClientId: "your registered Microsoft application client ID"
