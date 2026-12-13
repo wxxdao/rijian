@@ -16,6 +16,7 @@ test('editor serializes saves, preserves host topics, and stops on a second writ
   t.after(() => browser.close())
   let db = emptyState()
   db.settings.onboarded = true
+  db.settings.penName = '林知秋'
   const store = {
     read: async () => db,
     update: async change => (db = change(db)),
@@ -65,6 +66,12 @@ test('editor serializes saves, preserves host topics, and stops on a second writ
   const first = await open()
   const second = await open()
   const flush = page => page.evaluate(() => window.__RIJIAN_FLUSH__())
+  const seal = first.locator('.pen-seal span')
+  assert.equal(await seal.textContent(), db.settings.penName)
+  for (const width of [1280, 320, 390]) {
+    await first.setViewportSize({ width, height: 800 })
+    assert.ok(await seal.evaluate(el => el.scrollWidth <= el.clientWidth), `pen name clipped at ${width}px`)
+  }
   const nav = await first.locator('.nav-tabs').boundingBox()
   const buttons = await first.locator('.header-actions').boundingBox()
   assert.ok(nav.y >= buttons.y + buttons.height)
@@ -99,5 +106,16 @@ test('editor serializes saves, preserves host topics, and stops on a second writ
   await privacy.click()
   assert.equal(await flush(first), true)
   assert.equal(db.settings.schedule.useRecentWriting, true)
+  const penName = first.getByPlaceholder('墨客', { exact: true })
+  await penName.fill('山间一朵云')
+  assert.equal(await seal.textContent(), '山间一朵云')
+  assert.ok(await seal.evaluate(el => el.scrollWidth <= el.clientWidth))
+  const longName = '山间一朵云'.repeat(10)
+  await penName.fill(longName)
+  await first.getByRole('button', { name: '落笔', exact: true }).click()
+  await first.locator('.tiptap').waitFor()
+  await first.locator('.pen-seal').hover()
+  assert.ok((await first.getByRole('tooltip').innerText()).includes(longName))
+  assert.ok(await seal.evaluate(el => el.getBoundingClientRect().right <= window.innerWidth))
   assert.deepEqual(errors, [])
 })

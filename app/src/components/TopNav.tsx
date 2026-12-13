@@ -33,6 +33,7 @@ export function TopNav({
 }: TopNavProps) {
   const { db } = useStore()
   const { title, penName, navLabels, theme } = db.settings
+  const sealName = penName.trim() || '墨客'
   const [partnerMenuOpen, setPartnerMenuOpen] = useState(false)
   const switcherRef = useRef<HTMLDivElement>(null)
 
@@ -275,7 +276,7 @@ export function TopNav({
             )}
 
             <PaperTooltip
-              label={`执笔：${penName || '墨客'} · 点击前往${navLabels.settings || '案头'}`}
+              label={`执笔：${sealName} · 点击前往${navLabels.settings || '案头'}`}
               align="right"
             >
               <button
@@ -283,7 +284,7 @@ export function TopNav({
                 className="pen-seal"
                 onClick={() => onNavigate('settings')}
               >
-                {(penName || '墨').slice(0, 2)}
+                <span>{sealName}</span>
               </button>
             </PaperTooltip>
           </div>
