@@ -1,3 +1,4 @@
+import { version } from '../../package.json'
 import { useEffect, useRef, useState } from 'react'
 import { MailSettings } from '../components/MailSettings'
 import {
@@ -66,8 +67,13 @@ const PARA_INDENTS: readonly { key: ParagraphIndent; label: string }[] = [
 ]
 
 export function SettingsView({ activeMonth, onGoThemesWorkshop }: SettingsViewProps) {
-  const { db, health, scheduleNote } = useStore()
+  const { db, health } = useStore()
   const { settings } = db
+  const schedule = settings.schedule
+  const scheduleNote = [
+    schedule.monthlyAutoDraft && `每月 ${schedule.monthlyCronDay} 日 ${schedule.monthlyTime} 起草月题`,
+    schedule.dailyAutoPrompt && `每日 ${schedule.dailyTime} 预生成日题`,
+  ].filter(Boolean).join(' · ') || '定时任务已暂停'
   const tabName = settings.navLabels.settings || '案头'
   const targetMonth = activeMonth ?? monthOf(today())
 
@@ -158,6 +164,7 @@ export function SettingsView({ activeMonth, onGoThemesWorkshop }: SettingsViewPr
       <header className="page-head">
         <div>
           <h1 className="page-title">{tabName}</h1>
+          <span className="page-sub">日笺 v{version}</span>
         </div>
       </header>
 
@@ -607,7 +614,7 @@ export function SettingsView({ activeMonth, onGoThemesWorkshop }: SettingsViewPr
               className="btn"
               style={{ padding: '4px 8px' }}
               value={settings.schedule.monthlyTime}
-              onChange={(e) => void store.updateSchedule({ monthlyTime: e.target.value })}
+              onChange={(e) => e.target.value && store.updateSchedule({ monthlyTime: e.target.value })}
             />
             <button
               type="button"
@@ -631,7 +638,7 @@ export function SettingsView({ activeMonth, onGoThemesWorkshop }: SettingsViewPr
               每日定时生成日题提醒
             </div>
             <div style={{ fontSize: 12, color: 'var(--graphite)', marginTop: 2 }}>
-              {settings.schedule.dailyTime} · DSH Schedule 预生成当日题签
+              {settings.schedule.dailyTime} · DSH 运行时预生成当日题签
             </div>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -640,7 +647,7 @@ export function SettingsView({ activeMonth, onGoThemesWorkshop }: SettingsViewPr
               className="btn"
               style={{ padding: '4px 8px' }}
               value={settings.schedule.dailyTime}
-              onChange={(e) => void store.updateSchedule({ dailyTime: e.target.value })}
+              onChange={(e) => e.target.value && store.updateSchedule({ dailyTime: e.target.value })}
             />
             <button
               type="button"
@@ -682,16 +689,30 @@ export function SettingsView({ activeMonth, onGoThemesWorkshop }: SettingsViewPr
           </button>
         </div>
 
+        <div className="setting-row">
+          <div>
+            <div>出题时参考近期独写</div>
+            <div className="setting-hint">开启后，手动和定时出题会将近期独写摘录交给 DSH 模型。月题最多 10 篇，日题最多 7 篇，每篇最多 220 字。共写内容始终排除。</div>
+          </div>
+          <button type="button" role="switch" aria-label="出题时参考近期独写"
+            aria-checked={!!schedule.useRecentWriting}
+            className={`switch-btn ${schedule.useRecentWriting ? 'on' : ''}`}
+            onClick={() => store.updateSchedule({ useRecentWriting: !schedule.useRecentWriting })}>
+            <span className="switch-knob" />
+          </button>
+        </div>
+
         <div style={{ marginTop: 16 }}>
           <label style={{ fontSize: 12, color: 'var(--graphite)' }}>主题与出题审美偏好</label>
           <input
             className="underline-input"
+            maxLength={4000}
             value={settings.schedule.stylePreference}
             placeholder="如：大白话、自然接地气、贴近日常生活与真实感受"
             onChange={(e) => void store.updateSchedule({ stylePreference: e.target.value })}
           />
           <div style={{ marginTop: 6, fontSize: 11.5, color: 'var(--graphite)' }}>
-            当前同步计划：{scheduleNote}
+            当前计划：{scheduleNote}
           </div>
         </div>
       </section>

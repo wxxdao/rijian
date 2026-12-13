@@ -104,6 +104,7 @@ export interface ScheduleConfig {
   readonly dailyAutoPrompt: boolean
   readonly dailyTime: string // e.g. '08:00'
   readonly desktopNotify: boolean
+  readonly useRecentWriting?: boolean
   readonly stylePreference: string
 }
 

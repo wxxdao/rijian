@@ -1,5 +1,5 @@
 import { createSeedDB } from '../data/seed'
-import type { DB, Entry, MonthTheme, Notebook, ScheduleConfig } from '../data/types'
+import type { DB, DailyPrompt, Entry, MonthTheme, Notebook } from '../data/types'
 
 export interface HealthReport {
   readonly ok: boolean
@@ -36,6 +36,8 @@ interface InboxSync {
   confirmations?: number
 }
 interface InboxContents {
+  scheduledPrompt?: DailyPrompt
+  scheduledTheme?: MonthTheme
   entries: Entry[]
   notebooks: Notebook[]
   monthThemes: Record<string, MonthTheme>
@@ -99,7 +101,6 @@ export interface DshPluginAdapter {
   loadDB(): Promise<DB>
   saveDB(db: DB): Promise<void>
   checkHealth(): Promise<HealthReport>
-  syncSchedule(config: ScheduleConfig): Promise<{ synced: boolean; nextRunNote: string }>
   draftMonthTheme(params: {
     month: string
     stylePreference: string
@@ -207,12 +208,11 @@ export class LocalMockDshAdapter implements DshPluginAdapter {
         },
       }
     } catch {
-      return createSeedDB()
+      throw new Error('本地书稿无法读取，请检查浏览器存储。')
     }
   }
 
   async saveDB(db: DB): Promise<void> {
-    await wait(120)
     localStorage.setItem(STORAGE_KEY, JSON.stringify(db))
   }
 
@@ -223,21 +223,6 @@ export class LocalMockDshAdapter implements DshPluginAdapter {
       storageReady: true,
       scheduleSynced: true,
       mode: 'local-mock',
-    }
-  }
-
-  async syncSchedule(config: ScheduleConfig): Promise<{ synced: boolean; nextRunNote: string }> {
-    await wait(180)
-    const parts: string[] = []
-    if (config.monthlyAutoDraft) {
-      parts.push(`每月 ${config.monthlyCronDay} 日 ${config.monthlyTime} 起草月题`)
-    }
-    if (config.dailyAutoPrompt) {
-      parts.push(`每日 ${config.dailyTime} 预生成日题`)
-    }
-    return {
-      synced: true,
-      nextRunNote: parts.length ? parts.join(' · ') : '定时任务已暂停',
     }
   }
 
@@ -300,11 +285,35 @@ export class LocalMockDshAdapter implements DshPluginAdapter {
   }
 }
 
-/**
- * 供后端（如 GPT 实现的 DSH Host 半）直接对接的真实 HTTP 适配器。
- * 当检测到 window.__DSH_PLUGIN_BASE__ 时自动切换至此适配器。
- */
+// Only additions owned by the host may be rebased automatically. A changed
+// manuscript, edited topic, or settings change must stay a visible conflict.
+function onlyHostChanges(base: DB, latest: DB, removed: Set<string>): boolean {
+  const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+  const existing = new Set(base.notebooks.map(book => book.id))
+  const added = new Set(latest.notebooks.filter(book =>
+    /^invite:[a-f0-9-]{36}$/.test(book.id) && !existing.has(book.id)).map(book => book.id))
+  const editable = (entry: Entry) => !/^mail:[a-f0-9]{64}$/.test(entry.id)
+  const retained = (scope?: string) => !scope || !removed.has(scope)
+  const themes = (db: DB) => Object.fromEntries(Object.entries(db.monthThemes)
+    .filter(([key, theme]) => retained(key.slice(0, -theme.month.length - 1))))
+  const priorThemes = themes(base)
+  const priorPrompts = Object.fromEntries(Object.entries(base.prompts).filter(([, p]) => retained(p.scopeKey)))
+  return equal(base.settings, latest.settings) && equal(base.savedPrompts, latest.savedPrompts) &&
+    equal(base.entries.filter(e => editable(e) && retained(e.notebookId)), latest.entries.filter(editable)) &&
+    equal(base.notebooks.filter(n => retained(n.id)), latest.notebooks.filter(n => !added.has(n.id))) &&
+    equal(priorPrompts, Object.fromEntries(Object.entries(latest.prompts)
+      .filter(([key, p]) => key in priorPrompts || p.source !== 'schedule'))) &&
+    equal(priorThemes, Object.fromEntries(Object.entries(latest.monthThemes)
+      .filter(([key, t]) => key in priorThemes ||
+        (t.source !== 'schedule' && !added.has(key.slice(0, -t.month.length - 1))))))
+}
+
+export class SaveConflict extends Error {}
+
 export class HttpDshHostAdapter implements DshPluginAdapter {
+  private baseline?: { db: DB; tag: string }
+  private removed = new Set<string>()
+
   constructor(private readonly baseUrl = '/plugins/daily-book') {}
 
   private async req<T>(path: string, init?: RequestInit): Promise<T> {
@@ -355,24 +364,47 @@ export class HttpDshHostAdapter implements DshPluginAdapter {
     return this.req('/mail/invitations', { method: 'POST', body: JSON.stringify(input) })
   }
 
-  removeInvitedNotebook(id: string): Promise<{ ok: true }> {
-    return this.req('/mail/invitations', { method: 'DELETE', body: JSON.stringify({ id }) })
+  async removeInvitedNotebook(id: string): Promise<{ ok: true }> {
+    await this.req('/mail/invitations', { method: 'DELETE', body: JSON.stringify({ id }) })
+    this.removed.add(id)
+    return { ok: true }
   }
 
-  loadDB(): Promise<DB> {
-    return this.req<DB>('/state')
+  private async readState() {
+    const response = await fetch(this.baseUrl + '/state', { cache: 'no-store', signal: AbortSignal.timeout(15_000) })
+    const tag = response.headers.get('etag')
+    if (!response.ok || !tag) throw new Error('无法读取书稿，请检查 DSH 连接和本地数据。')
+    return { db: await response.json() as DB, tag }
+  }
+
+  async loadDB(): Promise<DB> {
+    this.baseline = await this.readState()
+    return this.baseline.db
   }
 
   async saveDB(db: DB): Promise<void> {
-    await this.req('/state', { method: 'PUT', body: JSON.stringify(db) })
+    if (!this.baseline) throw new Error('请先读取书稿')
+    const body = JSON.stringify(db)
+    const put = (tag: string) => fetch(this.baseUrl + '/state', {
+      method: 'PUT', body, signal: AbortSignal.timeout(20_000), headers: { 'Content-Type': 'application/json', 'If-Match': tag },
+    })
+    let response = await put(this.baseline.tag)
+    if (response.status === 412) {
+      const latest = await this.readState()
+      if (onlyHostChanges(this.baseline.db, latest.db, this.removed)) response = await put(latest.tag)
+    }
+    if (response.status === 412) throw new SaveConflict('其他窗口已更新书稿。本页未覆盖新版，请先导出副本。')
+    const tag = response.headers.get('etag')
+    if (!response.ok || !tag) {
+      const failure = await response.json().catch(() => null)
+      throw new Error(failure?.error || '保存失败，请检查 DSH 连接后重试。')
+    }
+    this.baseline = { db, tag }
+    this.removed.clear()
   }
 
   checkHealth(): Promise<HealthReport> {
     return this.req<HealthReport>('/health')
-  }
-
-  syncSchedule(config: ScheduleConfig): Promise<{ synced: boolean; nextRunNote: string }> {
-    return this.req('/schedule/sync', { method: 'POST', body: JSON.stringify(config) })
   }
 
   async draftMonthTheme(params: {
@@ -418,6 +450,7 @@ export class HttpDshHostAdapter implements DshPluginAdapter {
 declare global {
   interface Window {
     __DSH_PLUGIN_BASE__?: string
+    __RIJIAN_FLUSH__?: () => Promise<boolean>
   }
 }
 

@@ -14,7 +14,6 @@ export interface LiteraryEditorProps {
   readonly onFocusChange?: (focused: boolean) => void
   readonly placeholder?: string
   readonly saveStatus: SaveStatus
-  readonly onRetrySave: () => void
 }
 
 type Format = 'bold' | 'italic' | 'underline' | 'strike' | 'highlight' | 'code'
@@ -63,7 +62,7 @@ async function uploadImage(file: File) {
 }
 
 export function LiteraryEditor({
-  docKey, value, onChange, onTypingChange, onFocusChange, placeholder, saveStatus, onRetrySave,
+  docKey, value, onChange, onTypingChange, onFocusChange, placeholder, saveStatus,
 }: LiteraryEditorProps) {
   const onChangeRef = useRef(onChange)
   onChangeRef.current = onChange
@@ -373,7 +372,7 @@ export function LiteraryEditor({
         <span>·</span>
         {saveStatus === 'saving' && <span>落墨保存中…</span>}
         {saveStatus === 'saved' && <span>已保存</span>}
-        {saveStatus === 'error' && <button type="button" className="prompt-act-btn" onClick={onRetrySave}>保存失败，重试</button>}
+        {saveStatus === 'error' && <span>尚未保存</span>}
       </footer>
       <BubbleMenu editor={editor} options={bubbleOptions} shouldShow={showBubble}>
         <div className="manuscript-bubble" role="toolbar" aria-label="选中文字排版">

@@ -15,14 +15,16 @@ import type {
   Settings,
 } from './types'
 import { countWords, today, uid } from './util'
-import { dshAdapter, type DshPluginAdapter, type HealthReport, type InboxSchedule } from '../services/dshAdapter'
+import { dshAdapter, SaveConflict, type DshPluginAdapter, type HealthReport, type InboxSchedule } from '../services/dshAdapter'
 
 export interface StoreState {
   readonly db: DB
   readonly ready: boolean
   readonly saveStatus: SaveStatus
   readonly health: HealthReport
-  readonly scheduleNote: string
+  readonly loadError?: string
+  readonly saveError?: string
+  readonly conflict?: boolean
   readonly inboxSchedule?: InboxSchedule
 }
 
@@ -38,23 +40,25 @@ class AppStore {
       scheduleSynced: true,
       mode: 'local-mock',
     },
-    scheduleNote: '每月 1 日 07:30 起草月题 · 每日 08:00 预生成日题',
   }
 
   private listeners = new Set<() => void>()
   private saveTimer: ReturnType<typeof setTimeout> | undefined
 
   constructor(private readonly adapter: DshPluginAdapter) {
-    void this.init()
+    void this.init().catch(error => {
+      this.state = { ...this.state, loadError: error instanceof Error ? error.message : '无法读取书稿' }
+      this.emit()
+    })
   }
 
   private async init(): Promise<void> {
     const seed = createSeedDB()
-    const [loaded, health] = await Promise.all([this.adapter.loadDB(), this.adapter.checkHealth()])
+    const loaded = await this.adapter.loadDB()
     const merged: DB = {
       ...seed,
       ...loaded,
-      savedPrompts: loaded.savedPrompts ?? seed.savedPrompts,
+      savedPrompts: loaded.savedPrompts ?? [],
       settings: {
         ...seed.settings,
         ...loaded.settings,
@@ -70,15 +74,14 @@ class AppStore {
         },
       },
     }
-    const syncRes = await this.adapter.syncSchedule(merged.settings.schedule)
     this.state = {
       ...this.state,
       db: merged,
-      health,
-      scheduleNote: syncRes.nextRunNote,
+      health: { ...this.state.health, aiReady: false, mode: window.__DSH_PLUGIN_BASE__ ? 'dsh-host' : 'local-mock' },
       ready: true,
     }
     this.emit()
+    void this.refreshHealth().catch(() => {})
   }
 
   subscribe = (fn: () => void): (() => void) => {
@@ -94,31 +97,50 @@ class AppStore {
     this.listeners.forEach((fn) => fn())
   }
 
+  private revision = 0
+  private saving?: Promise<boolean>
+
   private patchDB(patch: Partial<DB>): void {
+    this.revision++
     this.state = {
       ...this.state,
       db: { ...this.state.db, ...patch },
-      saveStatus: 'saving',
+      saveStatus: this.state.conflict ? 'error' : 'saving',
     }
     this.emit()
     clearTimeout(this.saveTimer)
-    this.saveTimer = setTimeout(() => {
-      void this.flush()
-    }, 380)
+    if (!this.state.conflict) this.saveTimer = setTimeout(() => void this.flush(), 380)
   }
 
-  flush = async (): Promise<void> => {
-    clearTimeout(this.saveTimer)
+  private async drain(): Promise<boolean> {
     try {
-      await this.adapter.saveDB(this.state.db)
-      this.state = { ...this.state, saveStatus: 'saved' }
-    } catch {
-      this.state = { ...this.state, saveStatus: 'error' }
+      while (true) {
+        clearTimeout(this.saveTimer)
+        const revision = this.revision
+        await this.adapter.saveDB(this.state.db)
+        if (revision !== this.revision) continue
+        this.state = { ...this.state, saveStatus: 'saved', saveError: undefined }
+        return true
+      }
+    } catch (error) {
+      this.state = { ...this.state, saveStatus: 'error', conflict: error instanceof SaveConflict,
+        saveError: error instanceof Error ? error.message : '暂时无法保存书稿。' }
+      return false
+    } finally {
+      this.saving = undefined
+      this.emit()
     }
-    this.emit()
   }
 
-  retrySave = (): Promise<void> => this.flush()
+  flush = (): Promise<boolean> => {
+    if (this.saving) return this.saving
+    if (this.state.conflict) return Promise.resolve(false)
+    if (!this.state.ready || this.state.saveStatus === 'saved') return Promise.resolve(true)
+    this.state = { ...this.state, saveStatus: 'saving', saveError: undefined }
+    this.saving = this.drain()
+    this.emit()
+    return this.saving
+  }
 
   refreshHealth = async (): Promise<void> => {
     const health = await this.adapter.checkHealth()
@@ -139,7 +161,11 @@ class AppStore {
     const status = inbox.status
     const statusChanged = previousStatus?.enabled !== status?.enabled ||
       previousStatus?.checking !== status?.checking || previousStatus?.nextSyncAt !== status?.nextSyncAt
-    if (!additions.length && !newBooks.length) {
+    const { scheduledPrompt: prompt, scheduledTheme: theme } = inbox
+    const key = prompt && `${prompt.scopeKey}:${prompt.date}`
+    const addPrompt = prompt && key && !current.prompts[key]
+    const addTheme = theme && !current.monthThemes[theme.key]
+    if (!additions.length && !newBooks.length && !addPrompt && !addTheme) {
       if (statusChanged) {
         this.state = { ...this.state, inboxSchedule: status }
         this.emit()
@@ -148,8 +174,14 @@ class AppStore {
     }
     const initialThemes = Object.fromEntries(Object.entries(inbox.monthThemes ?? {}).filter(([key, topic]) =>
       newBookIds.has(key.slice(0, -topic.month.length - 1))))
-    this.state = { ...this.state, inboxSchedule: status, db: { ...current, entries: [...current.entries, ...additions],
-      notebooks: [...current.notebooks, ...newBooks], monthThemes: { ...initialThemes, ...current.monthThemes } } }
+    if (addTheme) initialThemes[theme.key] = theme
+    this.state = { ...this.state, inboxSchedule: status, db: {
+      ...current,
+      entries: additions.length ? [...current.entries, ...additions] : current.entries,
+      notebooks: newBooks.length ? [...current.notebooks, ...newBooks] : current.notebooks,
+      prompts: addPrompt ? { ...current.prompts, [key]: prompt } : current.prompts,
+      monthThemes: { ...initialThemes, ...current.monthThemes },
+    } }
     this.emit()
   }
 
@@ -322,7 +354,10 @@ class AppStore {
   }
 
   async deleteNotebook(id: string): Promise<void> {
-    if (id.startsWith('invite:')) await this.adapter.removeInvitedNotebook(id)
+    if (id.startsWith('invite:')) {
+      if (!await this.flush()) throw new Error('请先保存书稿后再删除共写卷')
+      await this.adapter.removeInvitedNotebook(id)
+    }
     this.patchDB({
       notebooks: this.state.db.notebooks.filter((n) => n.id !== id),
       entries: this.state.db.entries.filter((e) => e.notebookId !== id),
@@ -342,15 +377,8 @@ class AppStore {
     })
   }
 
-  updateSchedule = async (patch: Partial<ScheduleConfig>): Promise<void> => {
-    const nextSchedule: ScheduleConfig = {
-      ...this.state.db.settings.schedule,
-      ...patch,
-    }
-    this.updateSettings({ schedule: nextSchedule })
-    const res = await this.adapter.syncSchedule(nextSchedule)
-    this.state = { ...this.state, scheduleNote: res.nextRunNote }
-    this.emit()
+  updateSchedule(patch: Partial<ScheduleConfig>): void {
+    this.updateSettings({ schedule: { ...this.state.db.settings.schedule, ...patch } })
   }
 }
 

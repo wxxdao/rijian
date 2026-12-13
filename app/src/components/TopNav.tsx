@@ -118,6 +118,7 @@ export function TopNav({
                   <button
                     key={route}
                     type="button"
+                    aria-current={isActive ? 'page' : undefined}
                     className={`nav-tab ${isActive ? 'active' : ''}`}
                     onClick={() => onNavigate(route)}
                   >
@@ -257,6 +258,7 @@ export function TopNav({
                   <button
                     type="button"
                     className={`theme-dot ${opt.dotClass} ${theme === opt.mode ? 'active' : ''}`}
+                    aria-pressed={theme === opt.mode}
                     aria-label={`切换至${opt.label}`}
                     onClick={() => store.updateSettings({ theme: opt.mode })}
                   />

@@ -112,7 +112,7 @@ export function ThemesView({ onApplyPromptAndOpenDate }: ThemesViewProps) {
         date: todayStr,
         monthTheme: curTheme,
         stylePreference: db.settings.schedule.stylePreference,
-        avoid: existing,
+        avoid: existing.slice(0, 300),
       })
       store.addSavedPrompt(generated, 'ai')
       notify('已由 DSH AI 拟出新题并收入匣中')

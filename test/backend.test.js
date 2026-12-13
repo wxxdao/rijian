@@ -221,6 +221,7 @@ test('Plugin activates with bundled Cordis and releases routes on disposal', { s
           assert.ok((await stat(path)).isDirectory())
           if (!groups.has(path)) groups.set(path, { title })
           registered.resolve([path, title])
+          return groups.get(path)
         }
       })
     }
@@ -228,10 +229,51 @@ test('Plugin activates with bundled Cordis and releases routes on disposal', { s
   assert.deepEqual(await registered.promise, [config.workspaceDir, '日笺'])
   await pluginFiber.dispose()
   assert.equal(services.routes.size, 0)
+  const original = groups.get(config.workspaceDir)
+  original.title = '每日书'
+  original.setTitle = async title => { original.title = title }
   registered = Promise.withResolvers()
   const reloaded = context.plugin(plugin, config)
   await reloaded
   assert.deepEqual(await registered.promise, [config.workspaceDir, '日笺'])
   assert.equal(groups.size, 1)
   await reloaded.dispose()
+  assert.equal(original.title, '日笺')
+  original.title = '自定义书房'
+  const again = context.plugin(plugin, config)
+  await again
+  await again.dispose()
+  assert.equal(groups.size, 1)
+  assert.equal(original.title, '自定义书房')
+})
+
+test('manual and scheduled prompts only use opted-in personal excerpts', async t => {
+  const { createApi } = await import('../lib/api.js')
+  const store = createStore(await temporary(t))
+  const now = () => new Date('2026-12-01T00:30:00Z')
+  const entry = {
+    kind: 'personal', id: 'p:2026-11-30', date: '2026-11-30', title: '', body: '独'.repeat(250),
+    author: 'me', wordCount: 250, countsTowardMine: true, isBackfill: false,
+    createdAt: now().toISOString(), updatedAt: now().toISOString()
+  }
+  await store.update(db => ({ ...db, entries: [entry, {
+    ...entry, kind: 'collab', id: 'c:book:1', notebookId: 'book', body: '不用于出题'
+  }] }))
+  const excerpts = []
+  const generate = async input => { excerpts.push(input.recentEntries); return '微光' }
+  const ai = { daily: generate, month: generate }
+  const scheduler = createScheduler({ store, ai, timeZone: 'Asia/Shanghai', now })
+  t.after(() => scheduler.close())
+  const api = createApi({ store, ai, scheduler })
+  const manual = () => api({ method: 'POST', path: '/prompts/2026-12-01/generate',
+    body: () => ({ date: '2026-12-01', monthTheme: '', stylePreference: '', avoid: [], useRecentWriting: true }) })
+  assert.equal((await manual()).status, 200)
+  await scheduler.tick()
+  assert.deepEqual(excerpts, [[], [], []])
+  await store.update(db => ({ ...db, prompts: {}, monthThemes: {},
+    settings: { ...db.settings, schedule: { ...db.settings.schedule, useRecentWriting: true } } }))
+  await manual()
+  await scheduler.tick()
+  const expected = [{ date: entry.date, excerpt: '独'.repeat(220) }]
+  assert.deepEqual(excerpts.slice(3), [expected, expected, expected])
 })

@@ -1,16 +1,17 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { AnimatePresence, MotionConfig } from 'motion/react'
 import { MotionModal, PageFade } from './components/MotionPrimitives'
 import { TopNav, type AppRoute } from './components/TopNav'
 import { initCustomFonts } from './data/customFonts'
 import { store, useStore } from './data/store'
 import type { Entry } from './data/types'
-import { monthOf, today } from './data/util'
+import { downloadText, exportAllMarkdown, monthOf, today } from './data/util'
 import { MonthlyWriteView } from './views/MonthlyWriteView'
-import { PartnersView } from './views/PartnersView'
-import { RecordsView } from './views/RecordsView'
-import { SettingsView } from './views/SettingsView'
-import { ThemesView } from './views/ThemesView'
+
+const PartnersView = lazy(() => import('./views/PartnersView').then(m => ({ default: m.PartnersView })))
+const RecordsView = lazy(() => import('./views/RecordsView').then(m => ({ default: m.RecordsView })))
+const SettingsView = lazy(() => import('./views/SettingsView').then(m => ({ default: m.SettingsView })))
+const ThemesView = lazy(() => import('./views/ThemesView').then(m => ({ default: m.ThemesView })))
 
 const CUSTOM_CSS_KEYS = [
   '--frame',
@@ -30,7 +31,8 @@ const CUSTOM_CSS_KEYS = [
 ] as const
 
 export default function App() {
-  const { db, ready } = useStore()
+  const { db, ready, loadError, saveError, conflict } = useStore()
+  const [backup, setBackup] = useState<typeof db>()
   const [route, setRoute] = useState<AppRoute>('write')
   const [activeDate, setActiveDate] = useState<string>(today())
   const [activeNotebookId, setActiveNotebookId] = useState<string | null>(null)
@@ -39,12 +41,32 @@ export default function App() {
   const [openPartnerDrawerOnMount, setOpenPartnerDrawerOnMount] = useState(false)
 
   useEffect(() => {
+    window.__RIJIAN_FLUSH__ = store.flush
+    const onHide = () => {
+      if (document.hidden && store.getState().saveStatus === 'saving') void store.flush()
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
+        event.preventDefault()
+        void store.flush()
+      }
+    }
+    document.addEventListener('visibilitychange', onHide)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      delete window.__RIJIAN_FLUSH__
+      document.removeEventListener('visibilitychange', onHide)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [])
+
+  useEffect(() => {
     void initCustomFonts().catch(() => {})
   }, [])
 
   useEffect(() => {
     if (!ready || !window.__DSH_PLUGIN_BASE__) return
-    const refresh = () => { void store.refreshInbox().catch(() => {}) }
+    const refresh = () => { if (!document.hidden) void store.refreshInbox().catch(() => {}) }
     refresh()
     const timer = window.setInterval(refresh, 15_000)
     window.addEventListener('focus', refresh)
@@ -100,7 +122,15 @@ export default function App() {
     db.settings.title,
   ])
 
-  if (!ready) return null
+  if (!ready) return (
+    <main className="book-loading" role={loadError ? 'alert' : 'status'}>
+      <h1>{loadError ? '暂时无法展卷' : '正在展卷…'}</h1>
+      {loadError && <>
+        <p>{loadError}</p>
+        <button className="btn primary" onClick={() => window.location.reload()}>重新读取</button>
+      </>}
+    </main>
+  )
 
   const handleOpenEntryFromRecords = (entry: Entry) => {
     setActiveDate(entry.date)
@@ -123,6 +153,17 @@ export default function App() {
             : ''
         }
       >
+        {saveError && <aside className="save-alert" role="alert">
+          <span>尚未保存 · {saveError}</span>
+          {!conflict && <button className="btn" onClick={() => void store.flush()}>重试</button>}
+          <button className="btn" onClick={() => {
+            downloadText(`日笺-未保存副本-${today()}.md`, exportAllMarkdown(db))
+            setBackup(db)
+          }}>导出副本</button>
+          {conflict && backup === db && <button className="btn" onClick={() => {
+            if (window.confirm('请确认副本已下载。重新读取将丢弃本页未保存的更改。')) window.location.reload()
+          }}>读取新版</button>}
+        </aside>}
         <TopNav
           activeRoute={route}
           onNavigate={(next) => {
@@ -143,47 +184,49 @@ export default function App() {
 
         <main>
           <PageFade viewKey={route}>
-            {route === 'write' && (
-              <MonthlyWriteView
-                activeDate={activeDate}
-                onSelectDate={setActiveDate}
-                activeNotebookId={activeNotebookId}
-                focusMode={focusMode}
-                onExitFocus={() => setFocusMode(false)}
-                onEditorFocusChange={setEditorFocused}
-              />
-            )}
+            <Suspense fallback={<div className="book-loading" role="status">正在翻页…</div>}>
+              {route === 'write' && (
+                <MonthlyWriteView
+                  activeDate={activeDate}
+                  onSelectDate={setActiveDate}
+                  activeNotebookId={activeNotebookId}
+                  focusMode={focusMode}
+                  onExitFocus={() => setFocusMode(false)}
+                  onEditorFocusChange={setEditorFocused}
+                />
+              )}
 
-            {route === 'themes' && (
-              <ThemesView
-                onApplyPromptAndOpenDate={(targetDate, scopeKey) => {
-                  setActiveDate(targetDate)
-                  setActiveNotebookId(scopeKey === 'personal' ? null : scopeKey)
-                  setRoute('write')
-                }}
-              />
-            )}
+              {route === 'themes' && (
+                <ThemesView
+                  onApplyPromptAndOpenDate={(targetDate, scopeKey) => {
+                    setActiveDate(targetDate)
+                    setActiveNotebookId(scopeKey === 'personal' ? null : scopeKey)
+                    setRoute('write')
+                  }}
+                />
+              )}
 
-            {route === 'records' && <RecordsView onOpenEntry={handleOpenEntryFromRecords} />}
+              {route === 'records' && <RecordsView onOpenEntry={handleOpenEntryFromRecords} />}
 
-            {route === 'partners' && (
-              <PartnersView
-                openDrawerInitially={openPartnerDrawerOnMount}
-                onClearInitialDrawer={() => setOpenPartnerDrawerOnMount(false)}
-                onEnterCollab={(nbId) => {
-                  setActiveNotebookId(nbId)
-                  setActiveDate(today())
-                  setRoute('write')
-                }}
-              />
-            )}
+              {route === 'partners' && (
+                <PartnersView
+                  openDrawerInitially={openPartnerDrawerOnMount}
+                  onClearInitialDrawer={() => setOpenPartnerDrawerOnMount(false)}
+                  onEnterCollab={(nbId) => {
+                    setActiveNotebookId(nbId)
+                    setActiveDate(today())
+                    setRoute('write')
+                  }}
+                />
+              )}
 
-            {route === 'settings' && (
-              <SettingsView
-                activeMonth={monthOf(activeDate)}
-                onGoThemesWorkshop={() => setRoute('themes')}
-              />
-            )}
+              {route === 'settings' && (
+                <SettingsView
+                  activeMonth={monthOf(activeDate)}
+                  onGoThemesWorkshop={() => setRoute('themes')}
+                />
+              )}
+            </Suspense>
           </PageFade>
         </main>
 

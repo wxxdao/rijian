@@ -72,7 +72,7 @@ export function PartnersView({
 
   async function sendInvitation(values: { email: string; theme: string; title: string }) {
     await runMail(async () => {
-      await store.flush()
+      if (!await store.flush()) throw new Error('请先保存书稿后再发起邀请')
       await dshAdapter.submitInvitation({ action: 'send', ...values })
       closeDrawer()
       await reloadInvitations()

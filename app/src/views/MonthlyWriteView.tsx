@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { ReceiveReplyModal, SendMailModal } from '../components/CollabModals'
 import { CollabInboxControls } from '../components/CollabInboxControls'
@@ -115,7 +115,7 @@ export function MonthlyWriteView({
 
   // 左侧在线文档式纵向目录：桌面宽屏默认常驻展开，超窄栏默认收为左上角「☰ 目录」按钮以免遮挡正文
   const [tocCollapsed, setTocCollapsed] = useState(
-    () => typeof window !== 'undefined' && window.innerWidth < 860,
+    () => window.matchMedia('(max-width: 860px)').matches,
   )
   const [hoveredOutlineIdx, setHoveredOutlineIdx] = useState<number | null>(null)
   const [editingMonthTheme, setEditingMonthTheme] = useState(false)
@@ -144,25 +144,61 @@ export function MonthlyWriteView({
   const [copyToast, setCopyToast] = useState<string | null>(null)
 
   useEffect(() => {
-    setMonthThemeInput(monthThemeText)
-  }, [monthThemeText, currentMonth, scopeKey])
+    if (!editingMonthTheme) setMonthThemeInput(monthThemeText)
+  }, [monthThemeText, currentMonth, scopeKey, editingMonthTheme])
+
+  const themeRequest = useRef(0)
+  useEffect(() => {
+    setDraftingTheme(false)
+    setEditingMonthTheme(false)
+    return () => { themeRequest.current++ }
+  }, [currentMonth, scopeKey])
+
+  const showDay = useCallback((section: HTMLElement | null) => {
+    if (!section) return
+    const frame = requestAnimationFrame(() => {
+      section.scrollIntoView({ behavior: 'instant', block: 'start' })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [])
+
+  const jumpTo = (date: string) => {
+    if (window.matchMedia('(max-width: 860px)').matches) setTocCollapsed(true)
+    if (activeDate === date) document.getElementById(`day-${date}`)?.scrollIntoView({ block: 'start' })
+    else onSelectDate(date)
+  }
 
   useEffect(() => {
-    const t = setTimeout(() => {
-      const el = document.getElementById(`day-${activeDate}`)
-      if (el) {
-        el.scrollIntoView({ behavior: 'smooth', block: 'center' })
-      }
-    }, 60)
-    return () => clearTimeout(t)
-  }, [activeDate, scopeKey])
+    if (tocCollapsed) return
+    document.querySelector('.doc-outline-item.active')?.scrollIntoView({ block: 'nearest' })
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setTocCollapsed(true)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [tocCollapsed, activeDate])
+
+  const swapRequest = useRef(0)
+  useEffect(() => {
+    setCandidatePrompt(null)
+    setPromptError(null)
+    setShowHistory(false)
+    setEditingPromptDate(null)
+    setCopyMenuOpen(false)
+    setSendModalOpen(false)
+    setReceiveModalOpen(false)
+    return () => { swapRequest.current++ }
+  }, [scopeKey, activeDate])
 
   const hasActivePrompt = Boolean(db.prompts[`${scopeKey}:${activeDate}`])
   const dailyAutoPrompt = db.settings.schedule.dailyAutoPrompt
   const stylePreference = db.settings.schedule.stylePreference
 
   useEffect(() => {
-    if (activeDate > todayStr || hasActivePrompt || !dailyAutoPrompt) {
+    // The host scheduler owns today's personal prompt. Browsing older
+    // pages must never start model requests or change the archive.
+    if (activeDate !== todayStr || hasActivePrompt || !dailyAutoPrompt ||
+        (window.__DSH_PLUGIN_BASE__ && scopeKey === 'personal')) {
       setPromptLoading(false)
       return
     }
@@ -228,6 +264,14 @@ export function MonthlyWriteView({
     return s
   }, [entriesByDate])
 
+  const monthlyWords = useMemo(() => {
+    let count = 0
+    for (const list of entriesByDate.values()) {
+      for (const entry of list) if (entry.countsTowardMine) count += entry.wordCount
+    }
+    return count
+  }, [entriesByDate])
+
   const milestoneAtDate = useMemo(() => {
     const res = new Map<string, string>()
     let count = 0
@@ -252,6 +296,8 @@ export function MonthlyWriteView({
   }
 
   const handleSaveMonthTheme = () => {
+    themeRequest.current++
+    setDraftingTheme(false)
     store.setMonthTheme({
       key: monthThemeKey,
       month: currentMonth,
@@ -265,6 +311,7 @@ export function MonthlyWriteView({
   }
 
   const handleAiDraftMonthTheme = async () => {
+    const request = ++themeRequest.current
     setDraftingTheme(true)
     try {
       const drafted = await dshAdapter.draftMonthTheme({
@@ -272,6 +319,7 @@ export function MonthlyWriteView({
         stylePreference: db.settings.schedule.stylePreference,
         partnerName: currentNotebook?.partner.name,
       })
+      if (request !== themeRequest.current) return
       setMonthThemeInput(drafted)
       store.setMonthTheme({
         key: monthThemeKey,
@@ -280,15 +328,16 @@ export function MonthlyWriteView({
         source: 'ai',
       })
     } catch {
-      setEditingMonthTheme(true)
+      if (request === themeRequest.current) setEditingMonthTheme(true)
     } finally {
-      setDraftingTheme(false)
+      if (request === themeRequest.current) setDraftingTheme(false)
     }
   }
 
   const handleSwapPrompt = async (dateStr: string, hasExistingProse: boolean) => {
     const pKey = `${scopeKey}:${dateStr}`
     const cur = db.prompts[pKey]
+    const request = ++swapRequest.current
     setPromptLoading(true)
     setPromptError(null)
     try {
@@ -296,8 +345,11 @@ export function MonthlyWriteView({
         date: dateStr,
         monthTheme: monthThemeText,
         stylePreference: db.settings.schedule.stylePreference,
-        avoid: cur?.history ?? [],
+        avoid: cur?.history.slice(-300) ?? [],
       })
+      if (request !== swapRequest.current) return
+      const latest = store.getState().db.prompts[pKey]
+      if (latest !== cur && latest?.source !== 'schedule') return
       if (hasExistingProse) {
         setCandidatePrompt(nextText)
       } else {
@@ -306,13 +358,13 @@ export function MonthlyWriteView({
           scopeKey,
           text: nextText,
           source: 'ai',
-          history: [...(cur?.history ?? []), nextText],
+          history: [...(latest?.history ?? []), nextText],
         })
       }
     } catch (err) {
-      setPromptError(err instanceof Error ? err.message : 'AI 暂不可用')
+      if (request === swapRequest.current) setPromptError(err instanceof Error ? err.message : 'AI 暂不可用')
     } finally {
-      setPromptLoading(false)
+      if (request === swapRequest.current) setPromptLoading(false)
     }
   }
 
@@ -377,7 +429,7 @@ export function MonthlyWriteView({
         notebook: currentNotebook,
         mode: mode === 'respond-to-mine' && !myCombinedContent ? 'same-prompt' : mode,
         promptText,
-        myContent: myCombinedContent,
+        myContent: mode === 'respond-to-mine' ? myCombinedContent : '',
         penName: db.settings.penName,
       })
       const newEntryId = store.appendStreamEntry({
@@ -400,19 +452,22 @@ export function MonthlyWriteView({
 
   return (
     <div className={`write-shell-centered ${tocCollapsed ? 'toc-is-collapsed' : 'toc-is-open'}`}>
-      {/* 左上角展开目录小入口（仅当手动收起目录时显现） */}
       {tocCollapsed && !focusMode && (
-        <button
-          type="button"
-          className="doc-outline-reopen"
-          title="展开月卷目录"
-          onClick={() => setTocCollapsed(false)}
-        >
-          ☰ 目录
-        </button>
+        <div className="outline-shortcuts">
+          <button className="doc-outline-reopen" onClick={() => setTocCollapsed(false)}>
+            <svg width="15" height="15" viewBox="0 0 16 16" stroke="currentColor" aria-hidden="true">
+              <path d="M1 3h2m2 0h10M1 8h2m2 0h10M1 13h2m2 0h8" />
+            </svg>
+            目录
+          </button>
+          <span>{prettyMonthTitle(currentMonth)} · {chineseDayOrdinal(activeDate)}</span>
+          <button className="rail-link" onClick={() => jumpTo(todayStr)}>回到今天</button>
+        </div>
+      )}
+      {!tocCollapsed && !focusMode && (
+        <button aria-label="关闭月卷目录" className="outline-scrim" onClick={() => setTocCollapsed(true)} />
       )}
 
-      {/* 石墨在线文档式左侧纵向滑动目录：不设厚重底框，整月逐日竖排可滑，且不把中央纸面挤偏 */}
       <AnimatePresence initial={false}>
         {!tocCollapsed && (
           <motion.aside
@@ -513,6 +568,13 @@ export function MonthlyWriteView({
               )}
             </div>
 
+            <div className="month-progress">
+              <div><span>已写 <strong>{writtenDaysSet.size}</strong> / {totalDays} 天</span>
+                <span>{currentNotebook ? '我写了 ' : ''}{monthlyWords.toLocaleString()} 字</span>
+              </div>
+              <progress value={writtenDaysSet.size} max={totalDays} aria-label="本卷有正文的天数" />
+            </div>
+
             <nav
               className="doc-outline-list"
               aria-label="整月逐日刻度目录"
@@ -524,15 +586,13 @@ export function MonthlyWriteView({
                   hoveredOutlineIdx === -1 ? 'dial-focus' : hoveredOutlineIdx === 0 ? 'dial-near' : ''
                 }`}
                 onMouseEnter={() => setHoveredOutlineIdx(-1)}
-                onClick={() =>
-                  document.getElementById('sheet-masthead')?.scrollIntoView({ behavior: 'smooth' })
-                }
+                onClick={() => {
+                  if (window.matchMedia('(max-width: 860px)').matches) setTocCollapsed(true)
+                  document.getElementById('sheet-masthead')?.scrollIntoView()
+                }}
               >
                 <span className="ruler-tick is-major" />
                 <span className="outline-item-title">卷首 · {monthThemeText || '开卷'}</span>
-                <span className="outline-item-tag">
-                  {writtenDaysSet.size}/{totalDays}
-                </span>
               </button>
 
               {allDatesInMonth.map((d, dIdx) => {
@@ -554,15 +614,12 @@ export function MonthlyWriteView({
                     key={d}
                     type="button"
                     disabled={isFuture}
+                    aria-current={isActive ? 'date' : undefined}
                     className={`doc-outline-item ${hasText ? 'written' : ''} ${
                       isActive ? 'active' : ''
                     } ${isFuture ? 'future' : ''} ${dialClass}`}
                     onMouseEnter={() => setHoveredOutlineIdx(dIdx)}
-                    onClick={() => {
-                      if (isFuture || saveStatus === 'error') return
-                      setCandidatePrompt(null)
-                      onSelectDate(d)
-                    }}
+                    onClick={() => jumpTo(d)}
                   >
                     <span className={`ruler-tick ${isMajor ? 'is-major' : ''}`} />
                     <span className="outline-item-title">{shortDayOutline(d)}</span>
@@ -581,6 +638,13 @@ export function MonthlyWriteView({
                 )
               })}
             </nav>
+            <button className="return-today" onClick={() => jumpTo(todayStr)}>
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true">
+                <rect x="1.5" y="3" width="13" height="11" rx="2" />
+                <path d="M5 1v4m6-4v4M2 7h12M6 10.5h4" />
+              </svg>
+              回到今天
+            </button>
           </motion.aside>
         )}
       </AnimatePresence>
@@ -746,6 +810,7 @@ export function MonthlyWriteView({
                 return (
                   <div key={dateStr}>
                     <motion.section
+                      ref={showDay}
                       id={`day-${dateStr}`}
                       className={`day-section active-day ${
                         focusMode ? 'in-focus-spotlight' : ''
@@ -947,7 +1012,7 @@ export function MonthlyWriteView({
                                     )
                                   }
                                 >
-                                  {promptError ? '重试' : '换一题'}
+                                  {promptError ? '重试' : promptObj ? '换一题' : 'AI 拟题'}
                                 </button>
                                 {promptObj && promptObj.history.length > 1 && (
                                   <>
@@ -1124,7 +1189,6 @@ export function MonthlyWriteView({
                             : '在此落笔，写给自己的一页…'
                         }
                         saveStatus={saveStatus}
-                        onRetrySave={() => void store.retrySave()}
                         onChange={(md) =>
                           store.upsertDraftEntry({
                             id: thisDraftId,
