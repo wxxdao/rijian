@@ -92,3 +92,7 @@ npm test
 
 
 运行 `npm run build` 后，可将 `DAILY_BOOK_PLAYWRIGHT` 设为本机已安装的 Playwright 模块绝对路径，再运行 `npm test`。浏览器测试使用隔离的模拟数据，覆盖窄窗导航、连续输入、定时题签同步、跨窗口冲突和出题隐私开关。
+
+## 友情链接
+
+[LINUX DO](https://linux.do/) · 技术交流与开源分享社区
