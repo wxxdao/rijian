@@ -42,7 +42,7 @@ function facilities() {
   }
 }
 
-async function request(routes, suffix, { method = 'GET', data, headers = {}, owner = 'owner' } = {}) {
+async function request(routes, suffix, { method = 'GET', data, headers = {}, owner = 'owner', peer } = {}) {
   const path = '/plugins/daily-book' + suffix
   const match = routes.get(path) ?? Array.from(routes.values()).find(route =>
     route.kind === 'prefix' && path.startsWith(route.path + '/'))
@@ -56,12 +56,39 @@ async function request(routes, suffix, { method = 'GET', data, headers = {}, own
   const res = new Writable({ write(chunk, _, done) { chunks.push(chunk); done() } })
   res.writeHead = (status, headers) => Object.assign(res, { status, headers })
   const finished = once(res, 'finish')
-  await match.handler(req, res)
+  if (peer === undefined) await match.handler(req, res)
+  else await match.handler(req, res, peer)
   await finished
   const raw = Buffer.concat(chunks).toString('utf8')
   const json = res.headers?.['content-type']?.startsWith('application/json') ? JSON.parse(raw) : null
   return { status: res.status, headers: res.headers, raw, json }
 }
+
+test('DSH 0.3 routes use the authenticated peer without re-admitting HTTP requests', async t => {
+  const temp = await temporary(t)
+  const services = facilities()
+  services.connection.admit = () => assert.fail('DSH already authenticated this request')
+  const disposers = []
+  t.after(async () => { for (const dispose of disposers.reverse()) await dispose() })
+  await mkdir(join(temp, 'assets'))
+  await writeFile(join(temp, 'index.html'), '<html><head></head></html>')
+  await writeFile(join(temp, 'assets', 'app.js'), 'export {}')
+  plugin.apply({
+    get: name => services[name],
+    effect(fn) { disposers.push(fn()) }
+  }, { frontendDir: temp, dataDir: join(temp, 'data') })
+  const peer = { principal: { kind: 'owner' } }
+  for (const path of ['/app', '/assets/app.js', '/state']) {
+    assert.equal((await request(services.routes, path, { peer, owner: null })).status, 200)
+    for (const denied of [null, {}, { principal: { kind: 'remote' } }]) {
+      assert.equal((await request(services.routes, path, { peer: denied })).status, 403)
+    }
+  }
+  assert.equal((await request(services.routes, '/state', {
+    method: 'PUT', peer: { principal: { kind: 'remote' } }, data: {}
+  })).status, 403)
+  for (const route of services.routes.values()) assert.equal(route.auth, 'required')
+})
 
 test('Host routes enforce owner access, return a durable DB, and detect explicit conflicts', async t => {
   const temp = await temporary(t)
