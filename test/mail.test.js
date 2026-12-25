@@ -188,7 +188,7 @@ test('built-in mail posts a full Unicode message to SMTP and surfaces server rej
     const input = {
       to: 'recipient@example.test',
       subject: '每日书测试 · 含中文、空格和 ☕'.repeat(4),
-      collab: { date: '2026-12-04', notebook: '尺素' },
+      collab: { date: '2026-12-04', notebook: '尺素', prompt: { text: '改题后的中文题引'.repeat(8), revision: 2 } },
       body: '第一段 & ☕\n\n' + '这是完整的共写手稿。'.repeat(350) + '\n正文结束。'
     }
     const sent = await api({ method: 'POST', path: '/mail/send', body: async () => input })
@@ -201,6 +201,8 @@ test('built-in mail posts a full Unicode message to SMTP and surfaces server rej
     const [headers, content] = messages[0].text.split('\r\n\r\n')
     assert.match(headers, /^X-Daily-Book: 1\r?$/m)
     assert.match(headers, /^X-Daily-Book-Date: 2026-12-04\r?$/m)
+    const prompt = /^X-Daily-Book-Prompt: (.+)$/m.exec(headers.replaceAll('\r\n ', ''))[1]
+    assert.deepEqual(JSON.parse(Buffer.from(prompt, 'base64url')), input.collab.prompt)
     const decoded = Array.from(headers.matchAll(/=\?UTF-8\?B\?([A-Za-z0-9+/=]+)\?=/g),
       match => Buffer.from(match[1], 'base64').toString('utf8')).join('')
     assert.equal(decoded, input.subject)

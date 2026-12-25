@@ -1,3 +1,4 @@
+import { sharedQuestion } from '../data/sharedPrompt'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { ReceiveReplyModal, SendMailModal } from '../components/CollabModals'
@@ -190,6 +191,7 @@ export function MonthlyWriteView({
     return () => { swapRequest.current++ }
   }, [scopeKey, activeDate])
 
+  const humanBook = currentNotebook?.partner.type === 'human'
   const hasActivePrompt = Boolean(db.prompts[`${scopeKey}:${activeDate}`])
   const dailyAutoPrompt = db.settings.schedule.dailyAutoPrompt
   const stylePreference = db.settings.schedule.stylePreference
@@ -200,6 +202,13 @@ export function MonthlyWriteView({
     if (activeDate !== todayStr || hasActivePrompt || !dailyAutoPrompt ||
         (window.__DSH_PLUGIN_BASE__ && scopeKey === 'personal')) {
       setPromptLoading(false)
+      return
+    }
+    if (humanBook) {
+      const text = sharedQuestion(scopeKey, activeDate)
+      if (!store.getState().db.prompts[`${scopeKey}:${activeDate}`]) {
+        store.setPrompt({ date: activeDate, scopeKey, text, history: [text], source: 'schedule', sharedRevision: 0 })
+      }
       return
     }
     let cancelled = false
@@ -231,7 +240,7 @@ export function MonthlyWriteView({
     return () => {
       cancelled = true
     }
-  }, [activeDate, scopeKey, todayStr, hasActivePrompt, dailyAutoPrompt, stylePreference, monthThemeText])
+  }, [activeDate, scopeKey, todayStr, humanBook, hasActivePrompt, dailyAutoPrompt, stylePreference, monthThemeText])
 
   const entriesByDate = useMemo(() => {
     const map = new Map<string, Entry[]>()
@@ -349,7 +358,7 @@ export function MonthlyWriteView({
       })
       if (request !== swapRequest.current) return
       const latest = store.getState().db.prompts[pKey]
-      if (latest !== cur && latest?.source !== 'schedule') return
+      if (latest !== cur && (humanBook || latest?.source !== 'schedule')) return
       if (hasExistingProse) {
         setCandidatePrompt(nextText)
       } else {
@@ -1045,6 +1054,7 @@ export function MonthlyWriteView({
                                 </button>
                               </div>
 
+                              {humanBook && <small>改题或换题后，寄出下一封共写信时同步给同砚。</small>}
                               <SmoothCollapse show={Boolean(candidatePrompt)}>
                                 <div className="prompt-candidate-box">
                                   <span

@@ -13,7 +13,7 @@ export interface MailDraft {
   readonly to: string
   readonly subject: string
   readonly body: string
-  readonly collab?: { readonly date: string; readonly notebook: string; readonly bookId?: string }
+  readonly collab?: { readonly date: string; readonly notebook: string; readonly bookId?: string; readonly prompt?: Entry['sharedPrompt'] }
 }
 
 export interface CollabInvitation {

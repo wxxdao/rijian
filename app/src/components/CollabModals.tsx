@@ -1,3 +1,4 @@
+import { revisionOf } from '../data/sharedPrompt'
 import { useState, type ChangeEvent } from 'react'
 import { MotionModal } from './MotionPrimitives'
 import { dshAdapter } from '../services/dshAdapter'
@@ -35,8 +36,11 @@ export function SendMailModal({
     setPhase('sending')
     setNote('')
     try {
+      const topic = store.getState().db.prompts[`${notebook.id}:${date}`]
+      const prompt = topic && to.trim().toLowerCase() === partnerEmail.trim().toLowerCase()
+        ? { text: topic.text, revision: revisionOf(topic) } : undefined
       await dshAdapter.sendMail({ to: to.trim(), subject: subject.trim(), body: editableMailBody,
-        collab: { date, notebook: notebook.name, bookId: notebook.id.startsWith('invite:') ? notebook.id : undefined } })
+        collab: { date, prompt, notebook: notebook.name, bookId: notebook.id.startsWith('invite:') ? notebook.id : undefined } })
     } catch (error) {
       setPhase('error')
       setNote(error instanceof Error ? error.message : '邮件发送失败，请稍后重试')

@@ -1,3 +1,4 @@
+import { reconcilePrompts, revisionOf } from './sharedPrompt'
 import { useSyncExternalStore } from 'react'
 import { CLASSICAL_NAV_DEFAULTS, createSeedDB, DEFAULT_CUSTOM_PALETTE } from './seed'
 import type {
@@ -80,7 +81,9 @@ class AppStore {
       health: { ...this.state.health, aiReady: false, mode: window.__DSH_PLUGIN_BASE__ ? 'dsh-host' : 'local-mock' },
       ready: true,
     }
-    this.emit()
+    const prompts = reconcilePrompts(merged.prompts, merged.notebooks, merged.entries, today())
+    if (prompts !== merged.prompts) this.patchDB({ prompts })
+    else this.emit()
     void this.refreshHealth().catch(() => {})
   }
 
@@ -179,7 +182,8 @@ class AppStore {
       ...current,
       entries: additions.length ? [...current.entries, ...additions] : current.entries,
       notebooks: newBooks.length ? [...current.notebooks, ...newBooks] : current.notebooks,
-      prompts: addPrompt ? { ...current.prompts, [key]: prompt } : current.prompts,
+      prompts: reconcilePrompts(addPrompt ? { ...current.prompts, [key]: prompt } : current.prompts,
+        [...current.notebooks, ...newBooks], additions, today()),
       monthThemes: { ...initialThemes, ...current.monthThemes },
     } }
     this.emit()
@@ -279,6 +283,12 @@ class AppStore {
 
   setPrompt(prompt: DailyPrompt): void {
     const key = `${prompt.scopeKey}:${prompt.date}`
+    const old = this.state.db.prompts[key]
+    if (this.state.db.notebooks.some(b => b.id === prompt.scopeKey && b.partner.type === 'human')) {
+      const sharedRevision = old?.text === prompt.text ? revisionOf(old)
+        : !old && prompt.sharedRevision === 0 ? 0 : revisionOf(old) + 1
+      prompt = { ...prompt, sharedRevision }
+    }
     this.patchDB({
       prompts: { ...this.state.db.prompts, [key]: prompt },
     })

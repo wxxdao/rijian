@@ -42,6 +42,7 @@ export interface SavedPromptItem {
  * - 同砚共写模式下：同一天可有多条按时间先后排列的往来手稿（我寄出的、同砚回信、AI 回信），流式展示在同一日小节中
  */
 export interface Entry {
+  readonly sharedPrompt?: { text: string; revision: number }
   readonly id: string
   readonly kind: 'personal' | 'collab'
   readonly notebookId?: string
@@ -59,6 +60,7 @@ export interface Entry {
 }
 
 export interface DailyPrompt {
+  readonly sharedRevision?: number
   readonly date: string
   readonly scopeKey: string // 'personal' or notebookId
   readonly text: string

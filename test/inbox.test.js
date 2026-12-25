@@ -68,7 +68,9 @@ test('matching letters are fetched read-only, deduplicated and retained across s
   const book = { id: 'book', name: '尺素', theme: '', createdAt: date, archived: false,
     partner: { type: 'human', email: 'peer@example.test', name: '同砚', monogram: '同' } }
   const stale = await store.update(state => ({ ...state, notebooks: [book] }))
+  const prompt = { text: '今日共写题引', revision: 3 }
   const headers = Buffer.from([
+    'X-Daily-Book-Prompt: ' + Buffer.from(JSON.stringify(prompt)).toString('base64url').match(/.{1,20}/g).join('\r\n '),
     'X-Daily-Book: 1', 'X-Daily-Book-Date: ' + date,
     'X-Daily-Book-Notebook: ' + Buffer.from(book.name).toString('base64url'),
     'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', ''
@@ -100,6 +102,7 @@ test('matching letters are fetched read-only, deduplicated and retained across s
   assert.deepEqual(await inbox.sync(), { enabled: true, imported: 0, invitations: 0, confirmations: 0 })
   assert.deepEqual(requested, [1])
   const [entry] = await inbox.entries()
+  assert.deepEqual(entry.sharedPrompt, prompt)
   assert.equal(entry.date, date)
   assert.equal(entry.notebookId, book.id)
   assert.equal(entry.body, '共写正文\n第二行')
