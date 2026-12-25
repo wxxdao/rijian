@@ -2,6 +2,12 @@
 
 日笺是 DeepSeek Harness（DSH）的写作插件，支持每日随笔、AI 出题和同砚共写。根目录包含插件后端和 DSH 侧栏入口，`app/` 包含 React 前端。
 
+## 0.2.4 更新
+
+日笺在 DSH 启动时和运行期间每小时检查一次 GitHub 主分支。检查仅请求公开提交编号和该提交的插件清单，不上传手稿、邮箱或账号。新版会在侧栏图标上显示红点，展卷后可查看更新内容。点「稍后提醒」对该版本暂停 24 小时，点展卷页顶部版本号可手动检查。网络故障不影响写作。
+
+「立即更新」先保存当前手稿，再由 DSH 从同一仓库安装指定提交。仅支持 DSH 允许更新的 Git 安装。其他安装方式可复制提示中的新版安装地址。升级前请保存其他窗口的手稿，若 DSH 提示重启，请完全退出再打开。
+
 ## 0.2.3 更新
 
 真人共写默认按共写本和日期从内置题库选题，双方升级并开启每日自动出题后，无需先寄信即可看到同题。今天原先自动生成的题保留在旧题中。改题、换题和恢复旧题会随下一封寄给同砚的共写邮件同步，收信后生效。折叠状态只在本机保存。独写和 AI 同砚沿用原有出题方式。
@@ -19,14 +25,15 @@
 
 ## 从 GitHub 安装
 
-在 DSH 的「插件 → 添加插件」中填入 `git+https://github.com/wxxdao/rijian.git`。仓库处于私有状态时，DSH 使用的 Git 需要有读取权限。安装环境需提供 Node.js、npm 和 pnpm，安装时会按锁文件下载依赖并构建前端。若 DSH 提示允许构建，按提示将对应的包键加入当前 profile 的 `pnpm-workspace.yaml` 中的 `allowBuilds`，然后重试。
+在 DSH 的「插件 → 添加插件」中使用固定到完整提交编号的地址。先从 [主分支提交记录](https://github.com/wxxdao/rijian/commits/main) 复制目标版本的 40 位提交编号，填在 `git+https://github.com/wxxdao/rijian.git#` 末尾。仅填仓库地址或用本地包安装可能无法直接更新。0.2.4 起仓库包含已构建页面。
 
 ## 从本地源码加载
 
-在仓库根目录运行，需安装 Node.js、npm 和 pnpm。`npm ci` 会自动执行 `prepare`，安装前端依赖并构建页面。
+在仓库根目录安装后端依赖。修改前端源码时需要 Node.js、npm 和 pnpm，发布前执行以下命令，并将新生成的 frontend 目录与源码一起提交。发布版本还需同步更新 package.json 的 version 和 releaseNotes。
 
 ```sh
 npm ci
+npm run build:clean
 ```
 
 前端构建产物位于 `frontend/`，后端默认从这个目录提供页面。将 [profile.patch.example.yml](profile.patch.example.yml) 的插件项合入 DSH 桌面 profile 的 `cordis.patch.yml`，其中的路径改为本机仓库内 `lib/index.js` 的绝对路径。完全退出并重新启动 DSH 后，侧栏会出现「日笺」。使用 DSH Web 时，也可把配置示例另存为 `local.patch.yml`，填好路径后运行：

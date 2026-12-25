@@ -1,6 +1,7 @@
 {
   "name": "daily-book",
-  "version": "0.2.3",
+  "version": "0.2.4",
+  "releaseNotes": "新增日笺更新提醒。侧栏红点提示新版，展卷可查看更新内容、立即更新或稍后提醒。包含 0.2.3 的真人共写同题修复。",
   "private": true,
   "type": "module",
   "main": "lib/index.js",
@@ -16,7 +17,7 @@
   },
   "scripts": {
     "build": "npm --prefix app run build -- --outDir ../frontend --emptyOutDir",
-    "prepare": "pnpm --dir app install --frozen-lockfile --prod=false && npm run build",
+    "build:clean": "pnpm --dir app install --frozen-lockfile --prod=false && npm run build",
     "test": "node --test"
   },
   "dependencies": { "imapflow": "2.12.2" },

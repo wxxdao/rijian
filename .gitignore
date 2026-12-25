@@ -1,7 +1,6 @@
 node_modules/
 .pnpm-store/
 .DS_Store
-/frontend/
 /app/dist/
 local.patch.yml
 profile.patch.yml
