@@ -22,6 +22,7 @@ export function PartnersView({
   const [drawerOpen, setDrawerOpen] = useState(Boolean(openDrawerInitially))
   const [editingNb, setEditingNb] = useState<Notebook | null>(null)
   const [showArchived, setShowArchived] = useState(false)
+  const [discarding, setDiscarding] = useState<CollabInvitation | null>(null)
   const [confirmDeleteNb, setConfirmDeleteNb] = useState<Notebook | null>(null)
   const [invitations, setInvitations] = useState<CollabInvitation[]>([])
   const [accepting, setAccepting] = useState<CollabInvitation | null>(null)
@@ -223,13 +224,15 @@ export function PartnersView({
                   setMySeal('')
                   setAccepting(invite)
                 }}>回应邀请</button>
-                : <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                : <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
                   {invite.status === 'sent' && <span className="partner-meta">等待对方确认</span>}
                   <button type="button" className="btn" disabled={mailBusy} onClick={() => void runMail(async () => {
                     await dshAdapter.submitInvitation({ action: 'resend', id: invite.id })
                     await reloadInvitations()
                     setNotice({ text: '邀请已重新寄出。' })
                   })}>重新发送</button>
+                  <button type="button" className="btn" disabled={mailBusy}
+                    onClick={() => setDiscarding(invite)}>删除邀请</button>
                 </div>}
             </div>
           ))}
@@ -497,6 +500,21 @@ export function PartnersView({
       </AnimatePresence>
 
       <AnimatePresence>
+        {discarding && <MotionModal onClose={() => setDiscarding(null)}>
+          <h3 className="page-title" style={{ fontSize: 22 }}>删除《{discarding.title}》的邀请？</h3>
+          <p className="page-sub" style={{ marginBlock: 16, overflowWrap: 'anywhere' }}>
+            删除后，本机将忽略 {discarding.email} 对这封邀请的确认。已投递的邮件无法撤回。
+          </p>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+            <button type="button" className="btn" onClick={() => setDiscarding(null)}>取消</button>
+            <button type="button" className="btn primary" disabled={mailBusy} onClick={() => void runMail(async () => {
+              setDiscarding(null)
+              await dshAdapter.submitInvitation({ action: 'discard', id: discarding.id })
+              setInvitations(items => items.filter(item => item.id !== discarding.id))
+              setNotice({ text: '已删除邀请。' })
+            })}>确认删除</button>
+          </div>
+        </MotionModal>}
         {accepting && <MotionModal onClose={() => { if (!mailBusy) setAccepting(null) }} disableBackdropClose={mailBusy}>
           <h3 className="page-title" style={{ fontSize: 22 }}>接受共写邀请</h3>
           <p className="page-sub" style={{ marginBottom: 16 }}>{accepting.penName} 邀请你共写《{accepting.title}》</p>

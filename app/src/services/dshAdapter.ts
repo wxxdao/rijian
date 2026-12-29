@@ -27,7 +27,7 @@ export interface CollabInvitation {
 }
 
 type InvitationAction = { action: 'send'; email: string; theme: string; title: string } |
-  { action: 'resend'; id: string } |
+  { action: 'resend' | 'discard'; id: string } |
   { action: 'accept'; id: string; penName: string; monogram: string }
 interface InboxSync {
   enabled: boolean

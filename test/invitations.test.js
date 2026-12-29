@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { createInbox } from '../lib/inbox.js'
-import { createInvitations } from '../lib/invitations.js'
+import { createInvitations, receiveInvitation } from '../lib/invitations.js'
 import { createStore, mergeClientState } from '../lib/state.js'
 
 test('the recipient chooses a pen name and only the matching confirmation establishes the same book on both hosts', async t => {
@@ -99,4 +99,33 @@ test('the recipient chooses a pen name and only the matching confirmation establ
   await a.store.update(state => mergeClientState(state, afterStaleSave))
   await a.inbox.sync()
   assert.deepEqual((await a.inbox.contents()).notebooks, [])
+})
+
+test('discard is scoped to pending outgoing mail and invalidates late replies', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'rijian-discard-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const store = createStore(dir)
+  const account = { from: 'me@example.com' }
+  const mail = { inboxAccount: async () => account, send: async () => {} }
+  const service = createInvitations({ store, mail })
+  const send = { action: 'send', email: 'friend@example.com', theme: '冬' }
+  await service.submit(send)
+  const [{ id }] = await service.list()
+  const discard = { action: 'discard', id }
+  account.from = 'other@example.com'
+  await assert.rejects(service.submit(discard))
+  account.from = 'me@example.com'
+  await service.submit(discard)
+  assert.deepEqual(await service.list(), [])
+  await assert.rejects(service.submit({ action: 'resend', id }))
+  await service.submit(send)
+  const [fresh] = await service.list()
+  assert.notEqual(fresh.id, id)
+  const accept = key => state => receiveInvitation(state, account, send.email,
+    { kind: 'accept', id: key, penName: '雪', monogram: '雪' }, '2026-12')
+  const state = await store.read()
+  assert.equal(accept(id)(state), state)
+  await store.update(accept(fresh.id))
+  await assert.rejects(service.submit({ ...discard, id: fresh.id }))
+  assert.ok((await store.read()).notebooks.some(book => book.id === 'invite:' + fresh.id))
 })
